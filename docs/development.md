@@ -34,6 +34,15 @@ open target/bundle/Nimbra.app
 
 This builds the release binary and wraps it in `Nimbra.app` with the app icon. It needs Xcode 26 or newer. The script signs the app with your Developer ID or Apple Development certificate if one is in the keychain (override with `NIMBRA_SIGN_IDENTITY`). Signing matters for day-to-day use: macOS ties Keychain permission to the app's signature, so an unsigned build asks for the Keychain after every rebuild. For development, `./scripts/run-dev.sh` builds, signs and runs the debug binary the same way.
 
+To try a build beside the installed Nimbra, with real accounts, build a test copy:
+
+```sh
+NIMBRA_TEST_COPY=1 ./scripts/bundle-macos.sh
+open "target/bundle-test/Nimbra Test.app"
+```
+
+A test copy is named Nimbra Test (bundle id `com.riangle.nimbra.test`) and keeps everything apart from the installed app: its folders are `Nimbra Test` in Application Support, Caches and Logs, its Keychain entries are under the service `nimbra-test`, its assistants' entry is `nimbra-test`, and it claims no `mailto:` or `nimbra:` links. It starts with no account. A throwaway home folder (`HOME=/tmp/nimbra-test`) keeps the files apart too, but not the Keychain, which macOS finds through the home folder: a copy started that way cannot save a sign-in.
+
 GPUI is built with the `runtime_shaders` feature, so Xcode's Metal toolchain is not required.
 
 Apple Contacts works only from the bundled, signed `Nimbra.app`: macOS asks for Contacts only on behalf of an app whose Info.plist has `NSContactsUsageDescription`, and the hardened runtime needs the `com.apple.security.personal-information.addressbook` entitlement (`scripts/entitlements.plist`, applied by `scripts/sign-macos.sh`). A bare `cargo run` binary has neither, so Settings shows Apple Contacts as not available on this Mac, as it does on Linux.

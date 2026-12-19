@@ -22,12 +22,21 @@ pub fn sandbox() -> &'static std::path::Path {
     })
 }
 
+/// Whether this is a test copy, built with `NIMBRA_TEST_COPY` set to run beside the
+/// installed Nimbra (`docs/development.md`): its folders, its secrets in the Keychain
+/// (`nimbra_core::secret_store`) and its assistants' entry are its own.
+pub const TEST_COPY: bool = option_env!("NIMBRA_TEST_COPY").is_some();
+
+/// The name of the app's folders on a Mac.
+#[cfg(all(not(test), target_os = "macos"))]
+const MAC_FOLDER: &str = if TEST_COPY { "Nimbra Test" } else { "Nimbra" };
+
 /// The folder for settings and the encrypted stores.
 pub fn data() -> Option<PathBuf> {
     #[cfg(test)]
     return Some(sandbox().join("data"));
     #[cfg(all(not(test), target_os = "macos"))]
-    return home().map(|home| home.join("Library/Application Support/Nimbra"));
+    return home().map(|home| home.join("Library/Application Support").join(MAC_FOLDER));
     #[cfg(all(not(test), target_os = "windows"))]
     return std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Nimbra"));
     #[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]
@@ -39,7 +48,7 @@ pub fn cache() -> Option<PathBuf> {
     #[cfg(test)]
     return Some(sandbox().join("cache"));
     #[cfg(all(not(test), target_os = "macos"))]
-    return home().map(|home| home.join("Library/Caches/Nimbra"));
+    return home().map(|home| home.join("Library/Caches").join(MAC_FOLDER));
     #[cfg(all(not(test), target_os = "windows"))]
     return std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Nimbra/Cache"));
     #[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]
@@ -50,7 +59,7 @@ pub fn cache() -> Option<PathBuf> {
 /// folder elsewhere.
 pub fn logs() -> Option<PathBuf> {
     #[cfg(all(not(test), target_os = "macos"))]
-    return home().map(|home| home.join("Library/Logs/Nimbra"));
+    return home().map(|home| home.join("Library/Logs").join(MAC_FOLDER));
     #[cfg(any(test, not(target_os = "macos")))]
     return cache();
 }
@@ -137,6 +146,14 @@ pub fn downloads() -> Option<PathBuf> {
 /// Tells the engine the same folders, off a Mac (on a Mac it already uses them), and to
 /// remember Gmail's slow-downs there over a relaunch.
 pub fn install() {
+    // A test copy's folders are not the ones the engine knows on a Mac: it is told them.
+    #[cfg(target_os = "macos")]
+    if TEST_COPY
+        && let (Some(data), Some(cache)) = (data(), cache())
+        && let Err(error) = nimbra_core::paths::set(&data, &cache)
+    {
+        eprintln!("nimbra: {error:#}");
+    }
     nimbra_core::quota::keep_slow_downs();
     #[cfg(not(target_os = "macos"))]
     if let (Some(data), Some(cache)) = (data(), cache())

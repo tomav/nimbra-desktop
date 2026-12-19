@@ -7,8 +7,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-/// The name assistants know Nimbra's server by (`mcp__nimbra__search_threads`).
-pub const NAME: &str = "nimbra";
+/// The name assistants know Nimbra's server by (`mcp__nimbra__search_threads`); a test
+/// copy's (`folders::TEST_COPY`) is another, so connecting it leaves the installed app's.
+pub const NAME: &str = if option_env!("NIMBRA_TEST_COPY").is_some() {
+    "nimbra-test"
+} else {
+    "nimbra"
+};
 
 /// The program and its arguments that start the helper on this installation.
 pub fn command() -> Option<(String, Vec<String>)> {

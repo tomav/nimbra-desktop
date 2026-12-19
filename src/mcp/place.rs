@@ -57,7 +57,17 @@ pub fn socket() -> Option<PathBuf> {
 #[cfg(target_os = "macos")]
 fn usual() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    Some(home.join("Library/Application Support/Nimbra/mcp.sock"))
+    // A test copy's (`folders::TEST_COPY`) is in its own folder.
+    let folder = if option_env!("NIMBRA_TEST_COPY").is_some() {
+        "Nimbra Test"
+    } else {
+        "Nimbra"
+    };
+    Some(
+        home.join("Library/Application Support")
+            .join(folder)
+            .join("mcp.sock"),
+    )
 }
 
 #[cfg(target_os = "linux")]

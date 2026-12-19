@@ -15,6 +15,18 @@ else
   APP="target/bundle/Nimbra.app"
   BIN="target/release/nimbra"
 fi
+# NIMBRA_TEST_COPY=1 builds a test copy to run beside the installed Nimbra, into
+# target/bundle-test/Nimbra Test.app: its own name and bundle id, its own folders and
+# Keychain entries (src/folders.rs), and no claim on mailto: or nimbra: links.
+NAME="Nimbra"
+BUNDLE_ID="com.riangle.nimbra"
+if [ -n "${NIMBRA_TEST_COPY:-}" ]; then
+  [ "${NIMBRA_RELEASE:-}" = 1 ] && { echo "error: a test copy is never a release" >&2; exit 1; }
+  export NIMBRA_TEST_COPY=1
+  NAME="Nimbra Test"
+  BUNDLE_ID="com.riangle.nimbra.test"
+  APP="target/bundle-test/$NAME.app"
+fi
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 
 # Build-time settings for official builds (the usage-count key), kept outside the repo.
@@ -87,7 +99,7 @@ cat > "$PLUGIN/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>com.riangle.nimbra.docktile</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}.docktile</string>
   <key>CFBundleName</key><string>NimbraDockTile</string>
   <key>CFBundleExecutable</key><string>NimbraDockTile</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
@@ -109,19 +121,40 @@ xcrun actool assets/AppIcon.icon \
   --output-partial-info-plist "$(dirname "$APP")/icon-info.plist" \
   --output-format human-readable-text --errors --warnings >/dev/null
 
+# The links Nimbra opens. A test copy claims none, so they keep opening the installed app.
+URL_TYPES=""
+if [ -z "${NIMBRA_TEST_COPY:-}" ]; then
+  URL_TYPES="$(cat <<'TYPES'
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Email Address URL</string>
+      <key>CFBundleURLSchemes</key><array><string>mailto</string></array>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+    </dict>
+    <dict>
+      <key>CFBundleURLName</key><string>Nimbra Email Link</string>
+      <key>CFBundleURLSchemes</key><array><string>nimbra</string></array>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+    </dict>
+  </array>
+TYPES
+)"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Nimbra</string>
-  <key>CFBundleDisplayName</key><string>Nimbra</string>
+  <key>CFBundleName</key><string>${NAME}</string>
+  <key>CFBundleDisplayName</key><string>${NAME}</string>
   <!-- The languages Nimbra speaks (locales/), so macOS's own panels (open, save, the
        permission prompts) are in the user's language when it is one of them. -->
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key>
   <array><string>en</string><string>de</string><string>fr</string><string>es</string><string>it</string><string>pt-BR</string><string>pt-PT</string><string>sq</string><string>nl</string><string>da</string><string>sv</string><string>nb</string><string>pl</string><string>cs</string><string>tr</string><string>ru</string><string>uk</string><string>ja</string><string>ko</string><string>zh-Hans</string><string>zh-Hant</string><string>fi</string><string>hu</string><string>ro</string><string>el</string></array>
-  <key>CFBundleIdentifier</key><string>com.riangle.nimbra</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>nimbra</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -136,19 +169,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSFileQuarantineEnabled</key><true/>
   <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
   <key>NSContactsUsageDescription</key><string>Nimbra reads your contacts on this Mac to suggest addresses, find people in search and show their photos. Your contacts stay on this Mac and are never sent anywhere.</string>
-  <key>CFBundleURLTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleURLName</key><string>Email Address URL</string>
-      <key>CFBundleURLSchemes</key><array><string>mailto</string></array>
-      <key>CFBundleTypeRole</key><string>Editor</string>
-    </dict>
-    <dict>
-      <key>CFBundleURLName</key><string>Nimbra Email Link</string>
-      <key>CFBundleURLSchemes</key><array><string>nimbra</string></array>
-      <key>CFBundleTypeRole</key><string>Viewer</string>
-    </dict>
-  </array>
+${URL_TYPES}
 </dict>
 </plist>
 PLIST
