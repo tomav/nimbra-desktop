@@ -71,6 +71,20 @@ pub struct ChangeIn {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct LabelIn {
+    /// The account's email address.
+    pub account: String,
+    /// The threads to label (at most 50).
+    pub thread_ids: Vec<String>,
+    /// Ids of labels to put on them (list_mailboxes, kind label).
+    #[serde(default)]
+    pub add: Vec<String>,
+    /// Ids of labels to take off them (list_mailboxes, kind label).
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct MessagesChangeIn {
     /// The account's email address.
     pub account: String,
@@ -570,6 +584,68 @@ impl Tools {
         }
         .await;
         self.logged("change_threads", &input.account, detail, result)
+    }
+
+    #[tool(
+        description = "Puts labels on threads or takes them off, the account's existing labels only (list_mailboxes, kind label: Gmail's labels, an IMAP account's keywords). The threads stay where they are; folders are not labels. Needs the account's triage level.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn label_threads(
+        &self,
+        Parameters(input): Parameters<LabelIn>,
+    ) -> Result<Json<ChangeOut>, String> {
+        let detail = format!(
+            "+{} -{} {}",
+            input.add.join(","),
+            input.remove.join(","),
+            input.thread_ids.join(" ")
+        );
+        let result = async {
+            let linked = self.account(&input.account, Level::Triage).await?;
+            if input.thread_ids.is_empty() || input.thread_ids.len() > MOST_CHANGED {
+                return Err(format!("give 1 to {MOST_CHANGED} thread_ids"));
+            }
+            if input.add.is_empty() && input.remove.is_empty() {
+                return Err("give a label id to add or remove".into());
+            }
+            if let Some(both) = input.add.iter().find(|id| input.remove.contains(id)) {
+                return Err(format!("{both} is both added and removed"));
+            }
+            within_limit(&linked.email, "change", 30)?;
+            let client = linked.client.clone();
+            let kind = linked.kind;
+            let (ids, add, remove) = (
+                input.thread_ids.clone(),
+                input.add.clone(),
+                input.remove.clone(),
+            );
+            let out = blocking(move || {
+                let labels = client.labels()?;
+                for id in add.iter().chain(&remove) {
+                    match labels.iter().find(|l| &l.id == id) {
+                        Some(label) if super::tools::takes_label(kind, label) => {}
+                        Some(_) => anyhow::bail!(
+                            "{id} is a folder, not a label: threads are moved into folders, which assistants can't do"
+                        ),
+                        None => anyhow::bail!(
+                            "no label {id} in this account (list_mailboxes names them; assistants can't make labels)"
+                        ),
+                    }
+                }
+                let add: Vec<&str> = add.iter().map(String::as_str).collect();
+                let remove: Vec<&str> = remove.iter().map(String::as_str).collect();
+                Ok(change_each(&ids, |ids| client.relabel_many(ids, &add, &remove)))
+            })
+            .await?;
+            Ok(Json(out))
+        }
+        .await;
+        self.logged("label_threads", &input.account, detail, result)
     }
 
     #[tool(

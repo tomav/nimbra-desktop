@@ -274,6 +274,7 @@ async fn drafts_and_triage_follow_the_level_and_their_writer() {
     assert!(tools.contains(&"create_draft".to_string()));
     assert!(tools.contains(&"change_threads".to_string()));
     assert!(tools.contains(&"change_messages".to_string()));
+    assert!(tools.contains(&"label_threads".to_string()));
     assert!(!tools.contains(&"send_draft".to_string()), "{tools:?}");
 
     // A typo never becomes a recipient.
@@ -366,6 +367,81 @@ async fn drafts_and_triage_follow_the_level_and_their_writer() {
     )
     .await;
     assert_eq!(whole.is_error, Some(true));
+
+    // Labels: an IMAP keyword goes on and comes off, and its mailbox lists the thread; a
+    // folder, or a label the account doesn't have, is refused.
+    let work = "k576f726b";
+    mail.labels.lock().unwrap().extend([
+        mail::Label {
+            keyword: true,
+            ..mail::Label::new(work, "Work")
+        },
+        mail::Label::new("f50726f6a65637473", "Projects"),
+    ]);
+    let boxes = structured(
+        &call(
+            &writer,
+            "list_mailboxes",
+            json!({"account": "me@example.com"}),
+        )
+        .await,
+    );
+    let kind_of = |id: &str| {
+        boxes["mailboxes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id)
+            .map(|m| m["kind"].clone())
+    };
+    assert_eq!(kind_of(work), Some(json!("label")));
+    assert_eq!(kind_of("f50726f6a65637473"), Some(json!("folder")));
+    assert_eq!(kind_of("inbox"), Some(json!("standard")));
+    mail.add(Fake::thread("t3", &["INBOX"], 3_000));
+    let labelled = structured(
+        &call(
+            &writer,
+            "label_threads",
+            json!({"account": "me@example.com", "thread_ids": ["t3"], "add": [work]}),
+        )
+        .await,
+    );
+    assert_eq!(labelled["changed"], json!(["t3"]));
+    assert!(mail.labels_of("t3").contains(&work.to_string()));
+    assert!(mail.labels_of("t3").contains(&"INBOX".to_string()));
+    let listed = structured(
+        &call(
+            &writer,
+            "list_threads",
+            json!({"account": "me@example.com", "mailbox": work}),
+        )
+        .await,
+    );
+    assert_eq!(listed["threads"][0]["thread_id"], "t3");
+    assert_eq!(listed["threads"][0]["labels"], json!([work]));
+    for refused in [
+        json!({"account": "me@example.com", "thread_ids": ["t3"], "add": ["f50726f6a65637473"]}),
+        json!({"account": "me@example.com", "thread_ids": ["t3"], "add": ["kffff"]}),
+        json!({"account": "me@example.com", "thread_ids": ["t3"]}),
+    ] {
+        let answer = call(&writer, "label_threads", refused).await;
+        assert_eq!(answer.is_error, Some(true), "{answer:?}");
+    }
+    assert!(
+        !mail
+            .labels_of("t3")
+            .contains(&"f50726f6a65637473".to_string())
+    );
+    let unlabelled = structured(
+        &call(
+            &writer,
+            "label_threads",
+            json!({"account": "me@example.com", "thread_ids": ["t3"], "remove": [work]}),
+        )
+        .await,
+    );
+    assert_eq!(unlabelled["changed"], json!(["t3"]));
+    assert!(!mail.labels_of("t3").contains(&work.to_string()));
 
     // Files: one it writes goes on the draft; one from mail must be in the thread; never
     // a path, and never a kind that runs.

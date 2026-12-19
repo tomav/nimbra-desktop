@@ -29,12 +29,13 @@ Each level includes the ones before it.
 | ------ | ----------------------------------------------------------------------------- |
 | Off    | Nothing. It doesn't see the account at all.                                   |
 | Read   | List mailboxes and threads, search, read threads and their attachments.       |
-| Triage | Also archive, trash, star and mark threads or single messages read or unread. |
+| Triage | Also archive, trash, star and mark threads or single messages read or unread, and put the account's labels on threads or take them off. |
 | Drafts | Also write drafts, and change or delete the drafts it wrote.                  |
 | Send   | Also ask you to send a draft it wrote (see [Sending](#sending)).              |
 
 A tool that no account's level allows isn't offered to assistants at all. Assistants can
-never delete mail for good, change filters, labels or settings, or see your sign-ins.
+never delete mail for good, make, rename or delete labels, move mail into folders, change
+filters or settings, or see your sign-ins.
 
 ## Connecting an assistant
 
@@ -74,8 +75,8 @@ Accounts are named by their email address.
 | Tool               | Level  | What it does                                                    |
 | ------------------ | ------ | --------------------------------------------------------------- |
 | `list_accounts`    | Read   | The accounts assistants may use, and their levels.              |
-| `list_mailboxes`   | Read   | Standard mailboxes and the account's labels or folders.         |
-| `list_threads`     | Read   | A page of a mailbox, newest first, with a cursor.               |
+| `list_mailboxes`   | Read   | Standard mailboxes and the account's labels or folders, each with its kind (`standard`, `label` or `folder`). |
+| `list_threads`     | Read   | A page of a mailbox (a label's or folder's id from `list_mailboxes` too), newest first, with a cursor. Each thread says the labels and folders it is in. |
 | `search_threads`   | Read   | Gmail-style search in one account or every readable one.        |
 | `read_thread`      | Read   | A thread's messages as plain text, quoted history left out.     |
 | `read_link`        | Read   | The thread of the email a link names ([Links](#links-to-an-email)), from whichever allowed account has it. |
@@ -83,10 +84,19 @@ Accounts are named by their email address.
 | `get_attachment`   | Read   | Small text and pictures inline; larger files saved (up to 50 MB). |
 | `change_threads`   | Triage | Archive, unarchive, trash, untrash, star, unstar, read, unread. |
 | `change_messages`  | Triage | Trash, untrash, star, unstar, read or unread single messages of a thread. |
+| `label_threads`    | Triage | Puts the account's existing labels on threads or takes them off ([Labels](#labels)). |
 | `create_draft`     | Drafts | A new message, reply, reply-all or forward, as the composer makes it, with files ([Files](#files)). |
 | `update_draft`     | Drafts | Changes a draft it wrote, and adds or takes off its files.      |
 | `delete_draft`     | Drafts | Deletes a draft it wrote.                                       |
 | `send_draft`       | Send   | Asks you to send a draft it wrote.                              |
+
+## Labels
+
+`label_threads` adds and removes labels the account already has: a Gmail account's labels,
+and on an IMAP account its keywords (the tags Thunderbird and other apps keep on a message,
+which Nimbra lists as labels beside the folders). A thread keeps its folder; a folder is not
+a label, and `label_threads` refuses one. `list_mailboxes` says which is which (`kind`), and
+`list_threads` lists a label's threads by its id.
 
 ## Links to an email
 
@@ -135,8 +145,8 @@ A call adds at most 10 files, and a draft's files come to at most 25 MB. The sen
 lists every file before anything goes out.
 
 Search takes `from: to: cc: bcc: subject: is:unread is:read is:starred has:attachment
-newer_than: older_than:` and words everywhere; `label:`, `in:`, `before:`, `after:` and `OR`
-on Gmail only.
+newer_than: older_than:` and words everywhere; `label:` on Gmail and for an IMAP account's
+keywords; `in:`, `before:`, `after:` and `OR` on Gmail only.
 
 ## How it works
 
