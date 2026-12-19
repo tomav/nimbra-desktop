@@ -742,9 +742,22 @@ impl Nimbra {
     }
 
     /// `account` keeps folders and no labels. Not Proton Mail Bridge's
-    /// (`keyboard::on_bridge`), which has labels beside its folders.
+    /// (`keyboard::on_bridge`), nor one with IMAP keywords (`keeps_keywords`), which have
+    /// labels beside their folders.
     pub(super) fn only_folders(&self, account: &str) -> bool {
-        self.has_folders(account) && !keyboard::on_bridge(self.labels_of(account))
+        self.has_folders(account)
+            && !keyboard::on_bridge(self.labels_of(account))
+            && !self.keeps_keywords(account)
+    }
+
+    /// `account` keeps folders and has labels beside them as IMAP keywords
+    /// (`mail::Label::keyword`): the Label menu offers those, Move to the folders.
+    pub(super) fn keeps_keywords(&self, account: &str) -> bool {
+        self.has_folders(account)
+            && (self.labels_of(account).iter().any(|l| l.keyword)
+                || self
+                    .client_for(Some(account))
+                    .is_some_and(|client| client.keeps_keywords()))
     }
 
     /// The first of them, which a row shows as its tag: not the label whose mailbox is
@@ -777,14 +790,13 @@ impl Nimbra {
     }
 
     /// The shown account's label `view` is one of Proton Mail Bridge's labels ("Labels/Todo",
-    /// `keyboard::Sidebar::proton`): a label, where the account's others are folders.
+    /// `keyboard::Sidebar::proton`) or an IMAP keyword (`mail::Label::keyword`): a label,
+    /// where the account's others are folders.
     pub(super) fn proton_tag(&self, view: View) -> bool {
         let View::Label(index) = view else {
             return false;
         };
-        self.labels
-            .get(index)
-            .is_some_and(|label| label.proton == Some(keyboard::Proton::Labels))
+        self.labels.get(index).is_some_and(keyboard::is_tag)
     }
 
     /// What the shown account's label `view` is for in its shared mailbox, when it is a
@@ -1100,6 +1112,19 @@ impl Nimbra {
             && self.several_accounts())
         .then_some(LabelAccounts::Every);
         self.label_sheet = sheet;
+        // An IMAP keyword, beside the folders: from the Label menu, or from the sidebar's
+        // Labels section (asked for as Bridge's Labels). Never nested.
+        self.label_tag = match self.label_sheet {
+            LabelSheet::New { apply: true } if !self.label_moves => self
+                .targets_account()
+                .is_some_and(|account| self.makes_keywords(&account)),
+            LabelSheet::New { apply: false } => {
+                parent.as_deref() == Some(keyboard::Proton::Labels.holder())
+                    && self.makes_keywords(&self.account_id)
+            }
+            _ => false,
+        };
+        let parent = parent.filter(|_| !self.label_tag);
         self.label_parent = parent.or_else(|| {
             let place = match self.label_sheet {
                 LabelSheet::New { apply: true } if !self.label_moves => keyboard::Proton::Labels,
@@ -1157,11 +1182,17 @@ impl Nimbra {
             return;
         }
         // Inside the label picked: "Parent/Name". (On Proton Mail Bridge, the engine makes
-        // one named outside its Folders and Labels a folder.)
-        let name = match self.label_parent.as_deref() {
+        // one named outside its Folders and Labels a folder.) An IMAP keyword is never
+        // inside another.
+        let name = match self
+            .label_parent
+            .as_deref()
+            .filter(|_| !self.sheet_keyword())
+        {
             Some(parent) => format!("{parent}/{own}"),
             None => own,
         };
+        let tag = self.label_tag;
         let apply = match self.label_sheet.clone() {
             LabelSheet::Edit(id) => {
                 self.close_new_label(cx);
@@ -1223,9 +1254,17 @@ impl Nimbra {
         let Some(client) = self.client_for(Some(&account)) else {
             return;
         };
-        if let Some(existing) = nimbra_core::listing::label_named(self.labels_of(&account), &name)
-            .map(|found| found.id.clone())
-        {
+        // An IMAP keyword is found among the keywords alone: a folder by that name is not it.
+        let existing = if tag {
+            self.labels_of(&account)
+                .iter()
+                .find(|l| l.keyword && l.name.eq_ignore_ascii_case(&name))
+                .map(|found| found.id.clone())
+        } else {
+            nimbra_core::listing::label_named(self.labels_of(&account), &name)
+                .map(|found| found.id.clone())
+        };
+        if let Some(existing) = existing {
             self.close_new_label(cx);
             let meant = self.label_for.clone();
             if apply && self.still_meant(&meant, cx) {
@@ -1242,7 +1281,11 @@ impl Nimbra {
                 .background_executor()
                 .spawn(async move {
                     let _working = working;
-                    client.create_label(&name)
+                    if tag {
+                        client.create_keyword_label(&name)
+                    } else {
+                        client.create_label(&name)
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| match result {
@@ -1285,6 +1328,20 @@ impl Nimbra {
         }
     }
 
+    /// `account` can make IMAP keyword labels (`keeps_keywords`), and is not Proton Mail
+    /// Bridge's, whose labels are its own.
+    fn makes_keywords(&self, account: &str) -> bool {
+        self.keeps_keywords(account) && !keyboard::on_bridge(self.labels_of(account))
+    }
+
+    /// The sheet makes an IMAP keyword label (`label_tag`), or edits one.
+    pub(super) fn sheet_keyword(&self) -> bool {
+        match &self.label_sheet {
+            LabelSheet::Edit(id) => self.labels.iter().any(|l| &l.id == id && l.keyword),
+            _ => self.label_tag,
+        }
+    }
+
     /// The sheet makes or edits a label of one account on Proton Mail Bridge
     /// (`keyboard::on_bridge`).
     fn sheet_on_proton(&self) -> bool {
@@ -1308,6 +1365,9 @@ impl Nimbra {
     /// The sheet makes or edits one account's folder, not a label or every account's. On
     /// Proton Mail Bridge, one in Bridge's Folders.
     fn sheet_folders(&self) -> bool {
+        if self.sheet_keyword() {
+            return false;
+        }
         if let Some(place) = self.sheet_proton() {
             return place == keyboard::Proton::Folders;
         }
@@ -1386,10 +1446,16 @@ impl Nimbra {
                     .when_some(self.label_account.clone(), |d, chosen| {
                         d.child(self.account_choice(t, &chosen, cx))
                     })
-                    .child(self.nest_under(t, cx))
+                    .when(!self.sheet_keyword(), |d| d.child(self.nest_under(t, cx)))
                     .child(self.color_choice(t, cx))
                     .child(meta(
                         match self.label_sheet {
+                            LabelSheet::Edit(_) if self.sheet_keyword() => {
+                                t!("labels-sheet-rename-keyword")
+                            }
+                            LabelSheet::New { .. } if self.sheet_keyword() => {
+                                t!("labels-sheet-new-keyword")
+                            }
                             LabelSheet::EditEvery(_) => t!("labels-sheet-rename-every"),
                             LabelSheet::New { .. } if everywhere => t!("labels-sheet-new-every"),
                             LabelSheet::Edit(_) if folders => t!("labels-sheet-rename-folder"),
@@ -2568,7 +2634,7 @@ impl Nimbra {
 /// on a server that keeps each message in one folder (`Provider::folders_only`). None into
 /// a Proton Mail Bridge label, which sits beside the message's folder.
 fn folders_left(labels: &[mail::Label], on: &[String], target: &str) -> Vec<String> {
-    let folder = |l: &mail::Label| l.proton != Some(keyboard::Proton::Labels);
+    let folder = |l: &mail::Label| !keyboard::is_tag(l);
     if !labels.iter().any(|l| l.id == target && folder(l)) {
         return Vec::new();
     }

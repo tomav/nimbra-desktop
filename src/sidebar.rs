@@ -308,6 +308,11 @@ impl Nimbra {
             } else {
                 self.labels.iter().map(|l| l.shared.clone()).collect()
             },
+            label_keyword: if every {
+                Vec::new()
+            } else {
+                self.labels.iter().map(|l| l.keyword).collect()
+            },
         }
     }
 
@@ -1438,8 +1443,9 @@ impl Nimbra {
         };
         // A nested label dropped on the title goes back to the top.
         let labels_toggle = labels_toggle.when(!demo, |d| self.unnest_on(d, "labels", t.hover, cx));
-        // Proton Mail Bridge's labels, in a Labels section of their own under its folders.
-        let proton = !demo && bar.proton();
+        // Proton Mail Bridge's labels, or IMAP keywords, in a Labels section of their own
+        // under its folders.
+        let proton = !demo && bar.tags();
         let (label_lines, tag_lines): (Vec<LabelLine>, Vec<LabelLine>) = label_lines
             .into_iter()
             .partition(|(row, ..)| !row.label.tag);

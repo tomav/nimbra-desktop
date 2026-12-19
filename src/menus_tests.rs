@@ -237,6 +237,34 @@ fn the_labels_menu_labels_every_picked_thread_and_leaves_them_where_they_are() {
 }
 
 #[test]
+fn with_imap_keywords_label_lists_only_them_and_move_to_only_the_folders() {
+    let work = server_with("me@work.example", "w1");
+    let keyword = mail::Label {
+        keyword: true,
+        ..mail::Label::new("k4c61746572", "Later")
+    };
+    let folder = mail::Label::new("f50726f6a65637473", "Projects");
+    work.labels
+        .lock()
+        .unwrap()
+        .extend([folder.clone(), keyword.clone()]);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, nimbra, cx) = launched_with(&mut app, std::slice::from_ref(&work));
+    open_the_top(cx);
+    let menu = toolbar(&nimbra, cx, Menu::Labels);
+    let listed: Vec<String> = nimbra.read_with(cx, |n, _| {
+        n.menu_labels.iter().map(|l| l.id.clone()).collect()
+    });
+    assert_eq!(listed, std::slice::from_ref(&keyword.id));
+    // Later: put on the thread, which stays in the inbox.
+    keys(menu, cx, "down enter");
+    assert_eq!(asked_of(&work, "w1"), ["relabel +[\"k4c61746572\"] -[]"]);
+    assert_eq!(rows(&nimbra, cx), ["w1"]);
+    toolbar(&nimbra, cx, Menu::MoveTo);
+    assert_eq!(move_labels(&nimbra, cx), [folder.id]);
+}
+
+#[test]
 fn move_to_a_label_takes_every_picked_thread_there_and_out_of_the_inbox() {
     let fake = inbox();
     let mut app = gpui::TestAppContext::single();

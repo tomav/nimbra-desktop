@@ -29,6 +29,9 @@ labels-sheet-rename-folder = Renamed and moved on your mail server too. The fold
 labels-sheet-rename-server = Renamed and moved on your mail server too. The labels inside it move with it.
 labels-sheet-new-jmap = Labels are kept on your mail server: it is made there too.
 labels-sheet-new-server = It is made on your mail server too.
+# An IMAP keyword: a label that sits on messages beside their folder.
+labels-sheet-new-keyword = It sits on the mail beside its folder, on your mail server, where apps such as Thunderbird show it too.
+labels-sheet-rename-keyword = Renamed on every message that has it, on your mail server.
 labels-sheet-rename-gmail = Changed in Gmail too. The labels inside it move with it.
 labels-sheet-new-gmail-apply = It is added to this conversation and to Gmail’s label list.
 labels-sheet-new-gmail = It is added to Gmail’s label list.

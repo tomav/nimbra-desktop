@@ -2204,8 +2204,10 @@ impl Nimbra {
     /// Where Move to can send the open or picked conversations: each of `labels` (their
     /// account's), the inbox from a mailbox they are out of it in, and Spam.
     pub(super) fn move_choices(&self, labels: &[mail::Label]) -> Vec<MoveTarget> {
+        // Not an IMAP keyword: one sits on mail beside its folder, and holds none.
         let mut targets: Vec<MoveTarget> = labels
             .iter()
+            .filter(|l| !l.keyword)
             .map(|l| MoveTarget::Label(l.id.clone()))
             .collect();
         // Not where the mail is: a shared mailbox's Inbox or Spam is one too.
@@ -2293,6 +2295,13 @@ impl Nimbra {
         if menu == Menu::Labels && crate::keyboard::on_bridge(&account_labels) {
             account_labels.retain(|l| l.proton == Some(crate::keyboard::Proton::Labels));
         }
+        // With IMAP keywords, Label lists only them, and Move to only the folders.
+        let keywords = targets_account
+            .as_deref()
+            .is_some_and(|account| self.keeps_keywords(account));
+        if keywords && matches!(menu, Menu::Labels | Menu::MoveTo) {
+            account_labels.retain(|l| l.keyword == (menu == Menu::Labels));
+        }
         // A shared mailbox's Inbox and Spam are Move to's own Inbox and Spam there.
         if menu == Menu::MoveTo {
             account_labels.retain(|l| !moved_to_as_built_in(l));
@@ -2336,6 +2345,7 @@ impl Nimbra {
             let icon_name = match account_labels.get(index).and_then(|l| l.proton) {
                 Some(crate::keyboard::Proton::Folders) => "folder",
                 Some(crate::keyboard::Proton::Labels) => "tag",
+                None if account_labels.get(index).is_some_and(|l| l.keyword) => "tag",
                 None => icon_name,
             };
             (icon_name, SharedString::from(name.to_string()), tint)

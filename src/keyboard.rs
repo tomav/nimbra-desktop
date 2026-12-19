@@ -61,6 +61,10 @@ pub struct Sidebar<'a> {
     /// those are listed under Shared (`shared_groups`), never among the labels. Empty
     /// under All inboxes, whose labels are every account's own.
     pub label_shared: Vec<Option<Shared>>,
+    /// Which labels are IMAP keywords (`mail::Label::keyword`), by index: labels beside
+    /// the account's folders, listed in a Labels section of their own, as Proton Mail
+    /// Bridge's are (`tags`). Empty under All inboxes.
+    pub label_keyword: Vec<bool>,
 }
 
 /// A label as the sidebar's tree has it (`Sidebar::label_tree`): nested labels ("Finance",
@@ -176,6 +180,12 @@ pub fn role_view(role: Role) -> View {
 /// which of Bridge's Folders and Labels each label is in (`mail::Label::proton`).
 pub fn on_bridge(labels: &[crate::mail::Label]) -> bool {
     labels.iter().any(|label| label.proton.is_some())
+}
+
+/// Whether `label` sits on mail beside its folder rather than holding it: one of Proton
+/// Mail Bridge's labels, or an IMAP keyword (`mail::Label::keyword`).
+pub fn is_tag(label: &crate::mail::Label) -> bool {
+    label.keyword || label.proton == Some(Proton::Labels)
 }
 
 /// What an account's labels are kept inside, which their names are shown without
@@ -411,6 +421,7 @@ impl Sidebar<'_> {
             label_ids: self.label_ids.clone(),
             label_names: self.label_names.clone(),
             label_shared: self.label_shared.clone(),
+            label_keyword: self.label_keyword.clone(),
             ..*self
         }
         .section(section)
@@ -466,13 +477,18 @@ impl Sidebar<'_> {
             .collect();
         // No label is named INBOX when labels are inside the inbox, so the nearest label
         // one is under is never the inbox itself.
+        // An IMAP keyword is a label of its own, never inside another or with one inside.
+        let keyword = |i: usize| own && self.is_keyword(views[i]);
         let parent: Vec<Option<usize>> = names
             .iter()
             .enumerate()
             .map(|(i, name)| {
+                if keyword(i) {
+                    return None;
+                }
                 let mut path = name.as_str();
                 while let Some((head, _)) = path.rsplit_once('/') {
-                    if let Some(&p) = at.get(head).filter(|p| **p != i) {
+                    if let Some(&p) = at.get(head).filter(|p| **p != i && !keyword(**p)) {
                         return Some(p);
                     }
                     path = head;
@@ -489,7 +505,10 @@ impl Sidebar<'_> {
         }
         let inbox = |i: usize| holder && inside_inbox(&names[i]).is_some();
         let proton = own && self.proton();
-        let tag = |i: usize| proton && matches!(Proton::part(&names[i]), Some((Proton::Labels, _)));
+        let tag = |i: usize| {
+            (proton && matches!(Proton::part(&names[i]), Some((Proton::Labels, _))))
+                || (keyword(i) && !self.every && !self.demo)
+        };
         let mut tree = Vec::with_capacity(views.len());
         // Depth first: each label, then the labels under it; the inbox's first, Proton
         // Mail Bridge's labels last.
@@ -554,6 +573,20 @@ impl Sidebar<'_> {
     /// listed together by their whole names.
     pub fn proton(&self) -> bool {
         self.proton && !self.every && !self.demo
+    }
+
+    /// The account's labels beside its folders have a Labels section of their own: Proton
+    /// Mail Bridge's (`proton`), or IMAP keywords (`label_keyword`). One account's.
+    pub fn tags(&self) -> bool {
+        self.proton() || (!self.every && !self.demo && self.label_keyword.contains(&true))
+    }
+
+    /// Whether `view` is one of the account's IMAP keywords (`label_keyword`).
+    fn is_keyword(&self, view: View) -> bool {
+        match view {
+            View::Label(index) => self.label_keyword.get(index).copied().unwrap_or(false),
+            _ => false,
+        }
     }
 
     /// Whether labels are kept inside the inbox (`inbox_holder`).
@@ -1037,6 +1070,7 @@ mod tests {
             scheduled: false,
             proton: false,
             label_shared: Vec::new(),
+            label_keyword: Vec::new(),
         }
     }
 
@@ -1367,6 +1401,63 @@ mod tests {
             shown_label("Folders/Work", Holders::default()),
             "Folders/Work"
         );
+    }
+
+    #[test]
+    fn imap_keywords_have_a_labels_section_of_their_own_and_never_nest() {
+        let accounts = ids(1);
+        // Folders, and keywords: "Work" is both a folder and a keyword, and a keyword that
+        // looks like a path is not inside the folder of that name.
+        let names = ["Work", "Projects", "Work", "Projects/Old", "Later"];
+        let keywords = vec![false, false, true, false, true];
+        let bar = |folded, mailbox| Sidebar {
+            label_keyword: keywords.clone(),
+            ..inbox_sidebar(&accounts, &names, folded, mailbox)
+        };
+        assert!(!inbox_sidebar(&accounts, &names, &[], View::Inbox).tags());
+        let shown_bar = bar(&[], View::Inbox);
+        assert!(shown_bar.tags());
+        assert!(!shown_bar.proton());
+        let tree = shown_bar.label_tree();
+        let tags: Vec<(bool, &str, usize)> = tree
+            .iter()
+            .map(|l| (l.tag, l.name.as_str(), l.depth))
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                (false, "Work", 0),
+                (false, "Projects", 0),
+                (false, "Old", 1),
+                (true, "Work", 0),
+                (true, "Later", 0),
+            ]
+        );
+        // The arrows walk the folders, then the keywords; the section folds on its own.
+        let at = |i| Row::Mailbox(View::Label(i));
+        let labels: Vec<Row> = shown_bar
+            .rows()
+            .into_iter()
+            .filter(|row| matches!(row, Row::Mailbox(View::Label(_))))
+            .collect();
+        assert_eq!(labels, [at(0), at(1), at(3), at(2), at(4)]);
+        let folded = vec!["tags".to_string()];
+        let rows = bar(&folded, View::Inbox).rows();
+        assert!(rows.contains(&at(0)) && !rows.contains(&at(2)) && !rows.contains(&at(4)));
+        // Under All inboxes, labels are every account's by name: no section of their own.
+        let accounts = ids(2);
+        let every = Sidebar {
+            label_keyword: keywords.clone(),
+            ..inbox_sidebar(&accounts, &names, &[], View::ALL_INBOXES)
+        };
+        assert!(!every.tags());
+        // A tag is a keyword or one of Bridge's labels, never a folder.
+        let keyword = crate::mail::Label {
+            keyword: true,
+            ..crate::mail::Label::new("k4c61746572", "Later")
+        };
+        assert!(is_tag(&keyword));
+        assert!(!is_tag(&crate::mail::Label::new("f4c61746572", "Later")));
     }
 
     #[test]
